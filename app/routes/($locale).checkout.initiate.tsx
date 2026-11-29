@@ -6,6 +6,7 @@ import {stripCoordsMarker, sameAddressId, baseAddressId} from '~/lib/address-coo
 import {isSignedIn, loginUrlFor} from '~/lib/checkout-gate.server';
 import {logCheckoutError, type CheckoutErrorStage} from '~/lib/error-log.server';
 import {isDigitalOnlyCart} from '~/lib/digital-lines';
+import {sendMetaInitiateCheckout} from '~/lib/meta-capi.server';
 
 export async function loader({request, context}: LoaderFunctionArgs) {
   return processCheckoutInitiate({request, context});
@@ -1448,6 +1449,22 @@ async function processCheckoutInitiate({request, context}: ActionFunctionArgs) {
       const existingCartId = cart.id || (await context.cart.getCartId());
       const headers = existingCartId ? context.cart.setCartId(existingCartId) : new Headers();
       headers.append('Set-Cookie', await session.commit());
+
+      // InitiateCheckout to Meta from the server (lib/meta-capi.server).
+      // Runs after the response; never delays or breaks the redirect.
+      if (!isBypassToken) {
+        const metaEvent = sendMetaInitiateCheckout({
+          request,
+          env,
+          cart,
+          email: buyerIdentity.email,
+          phone: buyerIdentity.phone || profile.phone,
+          name: profile.name,
+          customerId: await session.get('loginCustomerId'),
+        });
+        const waitUntil = (context as any).waitUntil;
+        if (typeof waitUntil === 'function') waitUntil(metaEvent);
+      }
 
       return redirect(checkoutUrl, { headers });
     }

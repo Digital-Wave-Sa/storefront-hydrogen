@@ -7,8 +7,11 @@
  *   ViewContent  product page (AdViewContent)
  *   AddToCart    after the cart confirms an add (AddToCartButton)
  * InitiateCheckout / Purchase happen on Shopify's checkout, where this code
- * does not run. They come from the «Facebook & Instagram» app (Settings →
- * Customer events) when it is connected to this pixel.
+ * does not run. Both are sent from the server (Conversions API):
+ * ~/lib/meta-capi.server (InitiateCheckout) and api.webhooks.meta-purchase.
+ *
+ * Automatic button-click events (SubscribedButtonClick and friends) are off:
+ * `autoConfig` is disabled before `init`, so only the events above are sent.
  *
  * Consent: nothing loads until cookies are accepted (`saadeddin_cookie_consent`).
  * Signed-in customers are matched by email (fbq hashes it before sending).
@@ -59,6 +62,8 @@ function ensureInit(): any | null {
   const fbq = loadMeta();
   const signature = JSON.stringify(userData);
   if (!initialised || signature !== initialisedWith) {
+    // Before init: no automatic button-click / page-metadata events.
+    if (!initialised) fbq('set', 'autoConfig', false, META_PIXEL_ID);
     fbq('init', META_PIXEL_ID, userData);
     initialised = true;
     initialisedWith = signature;

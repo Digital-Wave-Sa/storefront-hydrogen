@@ -43,7 +43,6 @@ export interface LiveDiscounts {
 export const EMPTY_LIVE_DISCOUNTS: LiveDiscounts = {all: [], products: {}, variants: {}};
 
 let cache: {value: LiveDiscounts; expires: number} | null = null;
-let inflight: Promise<LiveDiscounts> | null = null;
 
 const QUERY = `
   query LiveAutomaticDiscounts {
@@ -193,26 +192,31 @@ async function load(env: any): Promise<LiveDiscounts> {
   return out;
 }
 
-/** Live automatic discounts, cached briefly. Never throws, never blocks long. */
+/**
+ * Live automatic discounts, cached briefly. Never throws, never blocks long.
+ *
+ * Each request loads on its OWN promise. This used to share one in-flight
+ * promise between requests, but on Oxygen a promise created by one request
+ * cannot be awaited by another: when the request that started the load had
+ * already answered, every other request waiting on it failed with «This
+ * promise was created by a request that has since ended» — and because the
+ * root loader awaits this, that was a 500 on whatever page the shopper was on
+ * (cart, promotions, …). Same rule as ~/lib/product-search-index.
+ */
 export async function loadLiveDiscounts(env: any): Promise<LiveDiscounts> {
   if (cache && cache.expires > Date.now()) return cache.value;
-  if (!inflight) {
-    inflight = load(env)
-      .then((value) => {
-        cache = {value, expires: Date.now() + TTL_MS};
-        return value;
-      })
-      .catch((error) => {
-        console.error('[live-discounts] load failed:', (error as Error)?.message);
-        // Keep showing the last good answer rather than flipping prices off.
-        return cache?.value ?? EMPTY_LIVE_DISCOUNTS;
-      })
-      .finally(() => {
-        inflight = null;
-      });
-  }
+  const mine = load(env)
+    .then((value) => {
+      cache = {value, expires: Date.now() + TTL_MS};
+      return value;
+    })
+    .catch((error) => {
+      console.error('[live-discounts] load failed:', (error as Error)?.message);
+      // Keep showing the last good answer rather than flipping prices off.
+      return cache?.value ?? EMPTY_LIVE_DISCOUNTS;
+    });
   const timeout = new Promise<LiveDiscounts>((resolve) =>
     setTimeout(() => resolve(cache?.value ?? EMPTY_LIVE_DISCOUNTS), TIMEOUT_MS),
   );
-  return Promise.race([inflight, timeout]);
+  return Promise.race([mine, timeout]);
 }

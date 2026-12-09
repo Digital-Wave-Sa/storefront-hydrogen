@@ -6,6 +6,7 @@ import { prefersCartToast, showCartToast } from '~/lib/cart-toast';
 import { numericId, snapTrack } from '~/lib/snap-pixel';
 import { tiktokTrack } from '~/lib/tiktok-pixel';
 import { metaTrack } from '~/lib/meta-pixel';
+import { openaiTrack } from '~/lib/openai-pixel';
 
 export function AddToCartButton({
   analytics,
@@ -71,7 +72,20 @@ export function AddToCartButton({
     if (res?.error || res?.errors?.[0]?.message) return;
     snapTrack('ADD_CART', snap);
     if (tiktok) tiktokTrack('AddToCart', tiktok);
-    if (meta) metaTrack('AddToCart', meta);
+    if (meta) {
+      metaTrack('AddToCart', meta);
+      // OpenAI Ads items_added, from the same confirmed add.
+      openaiTrack('items_added', {
+        value: Number(meta.value) || 0,
+        currency: String(meta.currency || 'SAR'),
+        items: ((meta.contents as any[]) || []).map((c: any) => ({
+          id: c.id,
+          name: meta.content_name as string | undefined,
+          quantity: c.quantity,
+          price: c.item_price,
+        })),
+      });
+    }
   }, [fetcher.state, fetcher.data]);
 
   useEffect(() => {

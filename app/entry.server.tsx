@@ -51,6 +51,8 @@ export default async function handleRequest(
       'https://www.googleadservices.com',
       'https://googleads.g.doubleclick.net',
       'https://www.google.com',
+      // OpenAI Ads pixel (~/lib/openai-pixel)
+      'https://bzrcdn.openai.com',
     ],
     frameSrc: [
       "'self'", 
@@ -92,6 +94,7 @@ export default async function handleRequest(
       'https://www.google.com',
       'https://www.google.com.sa',
       'https://*.googlesyndication.com',
+      'https://bzr.openai.com',
       'data:'
     ],
     connectSrc: [
@@ -118,6 +121,9 @@ export default async function handleRequest(
       'https://www.googleadservices.com',
       'https://www.google.com.sa',
       'https://*.googlesyndication.com',
+      // OpenAI Ads pixel
+      'https://bzr.openai.com',
+      'https://bzrcdn.openai.com',
     ],
     styleSrc: ["'self'", "'unsafe-inline'", 'https://cdn.shopify.com', 'https://fonts.googleapis.com'],
     fontSrc: ["'self'", 'https://cdn.shopify.com', 'https://fonts.gstatic.com', 'data:'],

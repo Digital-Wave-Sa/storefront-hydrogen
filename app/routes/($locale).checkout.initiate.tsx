@@ -7,6 +7,7 @@ import {isSignedIn, loginUrlFor} from '~/lib/checkout-gate.server';
 import {logCheckoutError, type CheckoutErrorStage} from '~/lib/error-log.server';
 import {isDigitalOnlyCart} from '~/lib/digital-lines';
 import {sendMetaInitiateCheckout} from '~/lib/meta-capi.server';
+import {openaiCartAttributes, sendOpenAICheckoutStarted} from '~/lib/openai-capi.server';
 
 export async function loader({request, context}: LoaderFunctionArgs) {
   return processCheckoutInitiate({request, context});
@@ -1039,8 +1040,21 @@ async function processCheckoutInitiate({request, context}: ActionFunctionArgs) {
   }
 
   // 4. Update the cart attributes and cart note on Shopify server
+  // OpenAI Ads click/browser ids ride along (hidden `_oai_*` keys) so the
+  // order webhook can credit the sale to the ad; see ~/lib/openai-capi.server.
+  // They are not put in the checkout URL below.
+  let attributesToSave = finalAttributes;
   try {
-    await context.cart.updateAttributes(finalAttributes);
+    const oai = openaiCartAttributes(request, finalAttributes);
+    attributesToSave = [
+      ...finalAttributes.filter((a: any) => !String(a.key).startsWith('_oai_')),
+      ...oai,
+    ];
+  } catch {
+    attributesToSave = finalAttributes;
+  }
+  try {
+    await context.cart.updateAttributes(attributesToSave);
   } catch (err) {
     console.error('[CHECKOUT] Attributes update failed:', err);
   }
@@ -1120,7 +1134,7 @@ async function processCheckoutInitiate({request, context}: ActionFunctionArgs) {
       urlObj.searchParams.set('locale', lang);
       if (finalAttributes.length > 0) {
         finalAttributes.forEach((attr: any) => {
-          if (attr.key && attr.value) {
+          if (attr.key && attr.value && !String(attr.key).startsWith('_oai_')) {
             urlObj.searchParams.set(`attributes[${attr.key}]`, attr.value);
             urlObj.searchParams.set(`note_attributes[${attr.key}]`, attr.value);
           }
@@ -1462,8 +1476,20 @@ async function processCheckoutInitiate({request, context}: ActionFunctionArgs) {
           name: profile.name,
           customerId: await session.get('loginCustomerId'),
         });
+        const openaiEvent = sendOpenAICheckoutStarted({
+          request,
+          env,
+          cart,
+          email: buyerIdentity.email,
+          phone: buyerIdentity.phone || profile.phone,
+          name: profile.name,
+          customerId: await session.get('loginCustomerId'),
+        });
         const waitUntil = (context as any).waitUntil;
-        if (typeof waitUntil === 'function') waitUntil(metaEvent);
+        if (typeof waitUntil === 'function') {
+          waitUntil(metaEvent);
+          waitUntil(openaiEvent);
+        }
       }
 
       return redirect(checkoutUrl, { headers });

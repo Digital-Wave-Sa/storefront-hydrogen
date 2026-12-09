@@ -1,5 +1,6 @@
 import type {ActionFunctionArgs} from 'react-router';
 import {describeRejection, verifyShopifyWebhook} from '~/lib/webhook-verify.server';
+import {sendOpenAIOrderCreated} from '~/lib/openai-capi.server';
 
 /**
  * Website purchases sent to Meta from the server (Conversions API).
@@ -26,6 +27,9 @@ import {describeRejection, verifyShopifyWebhook} from '~/lib/webhook-verify.serv
  *    test view instead of live data. Remove it afterwards.
  *
  * Only website checkouts are sent (`checkout_token` present).
+ *
+ * The same order also goes to OpenAI Ads as `order_created`
+ * (~/lib/openai-capi.server, needs `OPENAI_CAPI_KEY`).
  */
 
 const DEFAULT_PIXEL_ID = '2952775171742690';
@@ -123,33 +127,16 @@ async function buildEvent(order: any) {
   };
 }
 
-export async function action({request, context}: ActionFunctionArgs) {
-  if (request.method !== 'POST') {
-    return new Response('Method Not Allowed', {status: 405});
-  }
-
-  const env = context.env as any;
-
-  // Only Shopify: an unsigned POST could feed fake purchases into the ad account.
-  const verification = await verifyShopifyWebhook(request, env);
-  if (!verification.ok) {
-    console.warn(describeRejection('Meta Purchase', verification, request));
-    return new Response('Unauthorized', {status: 401});
-  }
-
-  // From here on always 200, so Shopify never retries or removes the webhook.
+/** Meta Purchase for one order. Never throws. */
+async function sendMetaPurchase(env: any, order: any): Promise<{sent: boolean; reason?: string}> {
   try {
     const token = String(env?.META_CAPI_TOKEN || '').trim();
     if (!token) {
       console.warn('[Meta Purchase] META_CAPI_TOKEN is not set: nothing sent.');
-      return Response.json({sent: false, reason: 'no token'});
+      return {sent: false, reason: 'no token'};
     }
-
-    const order = JSON.parse(verification.rawBody) as any;
-    if (!order?.id) return Response.json({sent: false, reason: 'no order id'});
-    if (!order?.checkout_token) {
-      return Response.json({sent: false, reason: 'not a website checkout'});
-    }
+    if (!order?.id) return {sent: false, reason: 'no order id'};
+    if (!order?.checkout_token) return {sent: false, reason: 'not a website checkout'};
 
     const pixelId = String(env?.META_PIXEL_ID || DEFAULT_PIXEL_ID);
     const testCode = String(env?.META_TEST_EVENT_CODE || '').trim();
@@ -173,17 +160,48 @@ export async function action({request, context}: ActionFunctionArgs) {
       console.error(
         `[Meta Purchase] ${order.name || order.id}: Meta refused (${res.status}): ${json?.error?.message || ''}`,
       );
-      return Response.json({sent: false, reason: 'meta error'});
+      return {sent: false, reason: 'meta error'};
     }
 
     console.log(
       `[Meta Purchase] ${order.name || order.id} sent${testCode ? ' (test)' : ''}: ${json?.events_received ?? '?'} received.`,
     );
-    return Response.json({sent: true});
+    return {sent: true};
   } catch (error: any) {
     console.error('[Meta Purchase] failed:', error?.message || error);
-    return Response.json({sent: false, reason: 'error'});
+    return {sent: false, reason: 'error'};
   }
+}
+
+export async function action({request, context}: ActionFunctionArgs) {
+  if (request.method !== 'POST') {
+    return new Response('Method Not Allowed', {status: 405});
+  }
+
+  const env = context.env as any;
+
+  // Only Shopify: an unsigned POST could feed fake purchases into the ad accounts.
+  const verification = await verifyShopifyWebhook(request, env);
+  if (!verification.ok) {
+    console.warn(describeRejection('Meta Purchase', verification, request));
+    return new Response('Unauthorized', {status: 401});
+  }
+
+  // From here on always 200, so Shopify never retries or removes the webhook.
+  let order: any = null;
+  try {
+    order = JSON.parse(verification.rawBody);
+  } catch {
+    return Response.json({sent: false, reason: 'bad body'});
+  }
+
+  // Meta Purchase and OpenAI Ads order_created, independently: one failing
+  // never stops the other. See ~/lib/openai-capi.server.
+  const [meta, openai] = await Promise.all([
+    sendMetaPurchase(env, order),
+    sendOpenAIOrderCreated(env, order),
+  ]);
+  return Response.json({sent: meta.sent, meta, openai});
 }
 
 export async function loader() {

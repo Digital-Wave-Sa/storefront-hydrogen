@@ -14,6 +14,7 @@ import { addressCoords, sameAddressId } from '~/lib/address-coords';
 import { geocodeAddressText } from '~/lib/geocode-address';
 import { AddressForm, LocationPicker } from './AddressForm';
 import { effectiveRadiusKm } from '~/lib/delivery-coverage';
+import { citiesDiffer } from '~/lib/saudi-cities';
 import { PointMap } from './PointMap';
 
 // ─── TYPES ──────────────────────────────────────────────────────────────────
@@ -1758,6 +1759,22 @@ function ModalContent({
                                          // Reset to base fee if no exact coordinates
                                          nearestBranch = { ...nearestBranch, deliveryFee: nearestBranch.baseDeliveryFee || nearestBranch.deliveryFee };
                                      }
+
+                                    /**
+                                     * A branch in another city is never in range.
+                                     *
+                                     * Both routes above can land on one: the distance
+                                     * route measures from the address's pin, which can
+                                     * sit in another city from the address text (SDN-1716,
+                                     * SDN-1944, SDN-2059), and the city route ends in a
+                                     * Riyadh branch when nothing matched. Either way the
+                                     * address used to go through as deliverable. Only two
+                                     * known, different cities count; an unknown city is
+                                     * left to the distance check.
+                                     */
+                                    if (!isOutOfRange && currentAddress && citiesDiffer(currentAddress.city, nearestBranch?.city)) {
+                                        isOutOfRange = true;
+                                    }
 
                                     /**
                                      * Name the place, not the person.

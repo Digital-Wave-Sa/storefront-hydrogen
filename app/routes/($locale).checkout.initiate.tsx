@@ -8,6 +8,7 @@ import {logCheckoutError, type CheckoutErrorStage} from '~/lib/error-log.server'
 import {isDigitalOnlyCart} from '~/lib/digital-lines';
 import {sendMetaInitiateCheckout} from '~/lib/meta-capi.server';
 import {openaiCartAttributes, sendOpenAICheckoutStarted} from '~/lib/openai-capi.server';
+import {checkDeliveryRange} from '~/lib/delivery-range.server';
 
 export async function loader({request, context}: LoaderFunctionArgs) {
   return processCheckoutInitiate({request, context});
@@ -990,6 +991,56 @@ async function processCheckoutInitiate({request, context}: ActionFunctionArgs) {
     if (String(deliveryDateVal) < todayRiyadh) return bounceToCart('date-in-past');
     if (preorderEarliest && String(deliveryDateVal) < preorderEarliest) {
       return bounceToCart('date-before-preorder');
+    }
+  }
+
+  /**
+   * Delivery range, checked here and not only in the browser.
+   *
+   * SDN-1716, SDN-1944 and SDN-2059 went to branches 392-838 km from the
+   * address: the address had been saved with a map pin in another city and the
+   * picker measured from the pin. This measures from Shopify's own position for
+   * the saved address instead (see ~/lib/delivery-range.server). It refuses
+   * only a clear wrong-city order and lets through anything it cannot check.
+   *
+   * On a refusal the cart's `error` attribute is set, which is what the cart
+   * already reads for «العنوان خارج نطاق التوصيل»: the shopper lands on the cart
+   * with the checkout button disabled and that reason under it, and picking
+   * another address or branch clears it.
+   */
+  // Kill switch: DELIVERY_RANGE_CHECK=off in Oxygen turns this off without a deploy.
+  const rangeCheckOn = String((env as any)?.DELIVERY_RANGE_CHECK || '').toLowerCase() !== 'off';
+  if (rangeCheckOn && !cartIsDigital && fulfillmentForOrder === 'Delivery') {
+    const verdict = await checkDeliveryRange({
+      storefront: context.storefront,
+      env,
+      locationGid: chosenLocationGid,
+      branchCode: customBranchVal || undefined,
+      customerId: (await session.get('loginCustomerId')) || undefined,
+      addressId: typeof selectedAddressId === 'string' ? selectedAddressId : undefined,
+      addressCity: addressPreference?.[0]?.deliveryAddress?.city,
+    });
+    if (!verdict.ok) {
+      console.warn(
+        '[CHECKOUT GATE] Delivery address outside the branch range:',
+        verdict.reason,
+        verdict.branchName,
+        verdict.addressCity,
+        verdict.km ? `${Math.round(verdict.km)} km` : '',
+      );
+      try {
+        const message =
+          lang === 'en'
+            ? 'Your address is outside the delivery range of the selected branch. Choose another address, or pick up from a branch.'
+            : 'عنوانك خارج نطاق التوصيل للفرع المختار. اختر عنواناً آخر أو الاستلام من الفرع.';
+        await context.cart.updateAttributes([
+          ...rawAttributes.filter((a: any) => a.key !== 'error'),
+          {key: 'error', value: message},
+        ]);
+      } catch (e) {
+        console.error('[CHECKOUT GATE] Could not mark the cart out of range:', e);
+      }
+      return bounceToCart(`delivery-${verdict.reason}`);
     }
   }
 

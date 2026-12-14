@@ -22,6 +22,7 @@ import {
   coverageBranches,
   type Coverage,
 } from '~/lib/delivery-coverage';
+import {citiesDiffer} from '~/lib/saudi-cities';
 import {useAdminLocations} from '~/lib/locations-meta';
 import {loadGoogleMaps} from '~/lib/google-maps-loader';
 import {PointMap} from '~/components/PointMap';
@@ -194,6 +195,19 @@ export function AddressForm({
     (coverage.status === 'out-of-range' || coverage.status === 'outside-country');
 
   /**
+   * The city the MAP says the pin is in, kept apart from the city field.
+   *
+   * The pin and the text are independent: the map opens on central Riyadh (or
+   * on the shopper), and the street and city boxes can then be typed over
+   * without moving it. SDN-1944 and SDN-2059 were saved exactly like that --
+   * a Jeddah address on a Riyadh pin -- and the branch was chosen from the pin.
+   * When the typed city and the pin's city are two different known cities, the
+   * address is not saved until the map is moved to it.
+   */
+  const [pinCity, setPinCity] = useState('');
+  const pinCityMismatch = locationTouched && citiesDiffer(city, pinCity);
+
+  /**
    * Embedded: the host's map is the source of truth for where this address is.
    *
    * It writes into the same three pieces of state the dialog used to set, so
@@ -208,6 +222,7 @@ export function AddressForm({
     if (mode !== 'embedded' || !location) return;
     setAddressLine1(location.address);
     if (location.city) setCity(location.city);
+    setPinCity(location.city || '');
     setCoords({lat: location.lat, lng: location.lng});
     setCountryCode(location.countryCode || '');
     if (location.zip) setZip(location.zip);
@@ -218,6 +233,7 @@ export function AddressForm({
   const handleLocationConfirm = (result: any) => {
     setAddressLine1(result.address);
     if (result.city) setCity(result.city);
+    setPinCity(result.city || '');
     setCoords({lat: result.lat, lng: result.lng});
     setCountryCode(result.countryCode || '');
     if (result.zip) setZip(result.zip);
@@ -250,6 +266,7 @@ export function AddressForm({
         if (line) {
           setAddressLine1(line.address);
           if (line.city) setCity(line.city);
+          setPinCity(line.city || '');
           setCountryCode(line.countryCode);
           if (line.zip) setZip(line.zip);
           setCoords({lat: latitude, lng: longitude});
@@ -277,6 +294,7 @@ export function AddressForm({
       if (line) {
         setAddressLine1(line.address);
         if (line.city) setCity(line.city);
+        if (loc) setPinCity(line.city || '');
         setCountryCode(line.countryCode);
         if (line.zip) setZip(line.zip);
         if (loc) setCoords({lat: loc.lat, lng: loc.lng});
@@ -556,6 +574,13 @@ export function AddressForm({
               className="account-input"
               required
             />
+            {pinCityMismatch && (
+              <p role="alert" className="mt-2 text-[13px] font-semibold text-red-600">
+                {isEn
+                  ? `The map pin is in ${pinCity}, but the city is ${city}. Move the map to the address so we deliver from the right branch.`
+                  : `الدبوس على الخريطة في ${pinCity} لكن المدينة المكتوبة ${city}. حرّك الخريطة إلى موقع العنوان ليصل الطلب من الفرع الصحيح.`}
+              </p>
+            )}
           </div>
 
           <div style={{marginTop: '20px'}}>
@@ -611,7 +636,7 @@ export function AddressForm({
               fullWidth
               size="lg"
               disabled={
-                isLoading || (!isValidated && type === 'create') || outOfArea
+                isLoading || (!isValidated && type === 'create') || outOfArea || pinCityMismatch
               }
             >
               {isLoading

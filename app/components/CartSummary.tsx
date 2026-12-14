@@ -1788,6 +1788,22 @@ function parseHourString(hourStr: string): number {
 }
 
 /**
+ * A CLOSING time as an hour, rounding «end of day» up.
+ *
+ * Branches that close at midnight store it as `23:59:00`. `parseHourString`
+ * keeps only the hour, so they were read as closing at 23:00: the last
+ * slot offered was 10–11 PM, and after 10 PM the shopper saw «no times left»
+ * while the branch was still open. A close at :59 means the end of that hour,
+ * so it becomes the next one (23:59 → 24). Every other close is read as
+ * before -- 23:30 still ends the day at 23:00, so no slot runs past closing.
+ */
+function parseCloseHour(hourStr: string): number {
+  const h = parseHourString(hourStr);
+  const m = String(hourStr || '').match(/\d{1,2}\s*:\s*(\d{2})/);
+  return m && parseInt(m[1], 10) >= 59 ? h + 1 : h;
+}
+
+/**
  * The start hour of a slot label, whatever locale it is written in.
  *
  * A slot is stored as its formatted label — «2:00 م - 3:00 م» or
@@ -1913,9 +1929,9 @@ function generateDynamicSlots(branch: any, isEn: boolean, fulfillmentType: strin
   const toStr2 = getMeta(toKey2);
 
   const startHour1 = parseHourString(fromStr);
-  const endHour1 = parseHourString(toStr);
+  const endHour1 = parseCloseHour(toStr);
   const startHour2 = fromStr2 ? parseHourString(fromStr2) : null;
-  const endHour2 = toStr2 ? parseHourString(toStr2) : null;
+  const endHour2 = toStr2 ? parseCloseHour(toStr2) : null;
 
   // Check if targetDateStr is Riyadh "today"
   const todayStr = new Intl.DateTimeFormat('en-US', {
